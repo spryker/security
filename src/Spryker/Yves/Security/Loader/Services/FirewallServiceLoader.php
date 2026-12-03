@@ -17,6 +17,7 @@ use Symfony\Component\HttpFoundation\RequestMatcher\HostRequestMatcher;
 use Symfony\Component\HttpFoundation\RequestMatcher\MethodRequestMatcher;
 use Symfony\Component\HttpFoundation\RequestMatcher\PathRequestMatcher;
 use Symfony\Component\HttpFoundation\RequestMatcherInterface;
+use Symfony\Component\Security\Http\Authorization\AccessDeniedHandlerInterface;
 use Symfony\Component\Security\Http\Firewall;
 use Symfony\Component\Security\Http\FirewallMap;
 use Symfony\Component\Security\Http\FirewallMapInterface;
@@ -451,10 +452,29 @@ class FirewallServiceLoader implements ServiceLoaderInterface
 
         $container->set(
             static::SERVICE_SECURITY_EXCEPTION_LISTENER . $firewallName,
-            $container->get(static::SERVICE_SECURITY_EXCEPTION_LISTENER_PROTO)($entryPoint, $firewallName),
+            $container->get(static::SERVICE_SECURITY_EXCEPTION_LISTENER_PROTO)(
+                $entryPoint,
+                $firewallName,
+                $this->findAccessDeniedHandler($firewallName, $container),
+            ),
         );
 
         return $container;
+    }
+
+    protected function findAccessDeniedHandler(string $firewallName, ContainerInterface $container): ?AccessDeniedHandlerInterface
+    {
+        $accessDeniedHandlers = $this->securityConfigurator->getSecurityConfiguration($container)->getAccessDeniedHandlers();
+
+        if (isset($accessDeniedHandlers[$firewallName])) {
+            return call_user_func($accessDeniedHandlers[$firewallName], $container);
+        }
+
+        if ($container->has(static::SERVICE_SECURITY_ACCESS_DENIED_HANDLER . $firewallName)) {
+            return $container->get(static::SERVICE_SECURITY_ACCESS_DENIED_HANDLER . $firewallName);
+        }
+
+        return null;
     }
 
     protected function buildFirewallMap(ContainerInterface $container, array $configs): FirewallMapInterface

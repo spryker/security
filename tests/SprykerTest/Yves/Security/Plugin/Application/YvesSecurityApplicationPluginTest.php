@@ -19,6 +19,8 @@ use Symfony\Component\BrowserKit\Cookie;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException;
+use Symfony\Component\Security\Core\Exception\AccessDeniedException;
+use Symfony\Component\Security\Http\Authorization\AccessDeniedHandlerInterface;
 use Symfony\Component\Security\Http\Event\LoginSuccessEvent;
 
 /**
@@ -142,6 +144,8 @@ class YvesSecurityApplicationPluginTest extends Unit
     protected const string LOGIN_FORM_NAME = 'loginForm';
 
     protected const string INVALID_CSRF_TOKEN = 'invalid-csrf-token';
+
+    protected const string ACCESS_DENIED_HANDLER_RESPONSE = 'access-denied-handler-response';
 
     /**
      * @var \SprykerTest\Yves\Security\SecurityTester
@@ -415,6 +419,21 @@ class YvesSecurityApplicationPluginTest extends Unit
         $httpKernelBrowser->request('get', '/admin');
     }
 
+    public function testFormAuthenticationUsesRegisteredAccessDeniedHandler(): void
+    {
+        // Arrange
+        $this->addFormAuthentication([], $this->createAccessDeniedHandler());
+        $httpKernelBrowser = $this->tester->getHttpKernelBrowser();
+        $httpKernelBrowser->restart();
+        $httpKernelBrowser->request('post', '/login_check', ['loginForm' => ['username' => static::USER_NAME, 'password' => static::USER_PASSWORD]]);
+
+        // Act
+        $httpKernelBrowser->request('get', '/admin');
+
+        // Assert
+        $this->assertSame(static::ACCESS_DENIED_HANDLER_RESPONSE, $httpKernelBrowser->getResponse()->getContent());
+    }
+
     public function testHttpAuthentication(): void
     {
         //Arrange
@@ -454,8 +473,10 @@ class YvesSecurityApplicationPluginTest extends Unit
     /**
      * @param array<string, mixed> $additionalFirewallOptions
      */
-    protected function addFormAuthentication(array $additionalFirewallOptions = []): void
-    {
+    protected function addFormAuthentication(
+        array $additionalFirewallOptions = [],
+        ?AccessDeniedHandlerInterface $accessDeniedHandler = null
+    ): void {
         $securityConfiguration = new SecurityConfiguration();
         $securityConfiguration
             ->addFirewall(static::LOGIN_FIREWALL_NAME, [
@@ -478,6 +499,10 @@ class YvesSecurityApplicationPluginTest extends Unit
             ] + $additionalFirewallOptions)
             ->addAccessRules([['^/admin', static::ROLE_ADMIN]])
             ->addRoleHierarchy([static::ROLE_ADMIN => [static::ROLE_USER]]);
+
+        if ($accessDeniedHandler !== null) {
+            $securityConfiguration->addAccessDeniedHandler(static::DEFAULT_FIREWALL_NAME, fn (): AccessDeniedHandlerInterface => $accessDeniedHandler);
+        }
 
         $this->tester->mockSecurityDependencies();
         $this->tester->mockYvesSecurityPlugin($securityConfiguration);
@@ -520,6 +545,20 @@ class YvesSecurityApplicationPluginTest extends Unit
         $this->tester->addRoute('admin', '/admin', function () {
             return new Response(static::ADMIN);
         });
+    }
+
+    protected function createAccessDeniedHandler(): AccessDeniedHandlerInterface
+    {
+        return new class (static::ACCESS_DENIED_HANDLER_RESPONSE) implements AccessDeniedHandlerInterface {
+            public function __construct(protected string $content)
+            {
+            }
+
+            public function handle(Request $request, AccessDeniedException $accessDeniedException): Response
+            {
+                return new Response($this->content);
+            }
+        };
     }
 
     protected function loginAsAdminWithSwitchUser(): AbstractBrowser

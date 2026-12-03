@@ -106,6 +106,7 @@ class SecurityHelper extends Module
                 $securityBuilder = $this->addFirewalls($securityBuilder, $securityConfiguration);
                 $securityBuilder = $this->addAccessRules($securityBuilder, $securityConfiguration);
                 $securityBuilder = $this->addRoleHierarchy($securityBuilder, $securityConfiguration);
+                $securityBuilder = $this->addAccessDeniedHandler($securityBuilder, $securityConfiguration);
 
                 return $securityBuilder;
             },

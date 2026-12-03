@@ -18,6 +18,8 @@ use Symfony\Component\BrowserKit\AbstractBrowser;
 use Symfony\Component\BrowserKit\Cookie;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
+use Symfony\Component\Security\Core\Exception\AccessDeniedException;
+use Symfony\Component\Security\Http\Authorization\AccessDeniedHandlerInterface;
 use Symfony\Component\Security\Http\Event\LoginSuccessEvent;
 use Symfony\Component\Security\Http\Event\SwitchUserEvent;
 use Symfony\Component\Security\Http\SecurityEvents;
@@ -150,6 +152,12 @@ class ZedSecurityApplicationPluginTest extends Unit
     protected const string LOGIN_FORM_NAME = 'loginForm';
 
     protected const string INVALID_CSRF_TOKEN = 'invalid-csrf-token';
+
+    protected const string ADMIN_PAGE_PATH = '/homepage/admin';
+
+    protected const string ROLE_ADMIN = 'ROLE_ADMIN';
+
+    protected const string ACCESS_DENIED_HANDLER_RESPONSE = 'access-denied-handler-response';
 
     /**
      * @var \SprykerTest\Zed\Security\SecurityCommunicationTester
@@ -389,6 +397,21 @@ class ZedSecurityApplicationPluginTest extends Unit
         $this->assertSame($httpKernelBrowser->getRequest()->getSession()->getId(), $sessionIdSeenBySubscriber);
     }
 
+    public function testFormAuthenticationUsesRegisteredAccessDeniedHandler(): void
+    {
+        // Arrange
+        $this->addFormAuthentication([], $this->createAccessDeniedHandler());
+        $httpKernelBrowser = $this->tester->getHttpKernelBrowser();
+        $this->startSessionWithCookie($httpKernelBrowser);
+        $httpKernelBrowser->request('post', static::HOMEPAGE_PATH . '/login_check', ['loginForm' => ['username' => static::USER_NAME, 'password' => static::USER_PASSWORD]]);
+
+        // Act
+        $httpKernelBrowser->request('get', static::ADMIN_PAGE_PATH);
+
+        // Assert
+        $this->assertSame(static::ACCESS_DENIED_HANDLER_RESPONSE, $httpKernelBrowser->getResponse()->getContent());
+    }
+
     public function testHttpAuthentication(): void
     {
         //Arrange
@@ -411,8 +434,10 @@ class ZedSecurityApplicationPluginTest extends Unit
     /**
      * @param array<string, mixed> $additionalFirewallOptions
      */
-    protected function addFormAuthentication(array $additionalFirewallOptions = []): void
-    {
+    protected function addFormAuthentication(
+        array $additionalFirewallOptions = [],
+        ?AccessDeniedHandlerInterface $accessDeniedHandler = null
+    ): void {
         $securityConfiguration = new SecurityConfiguration();
         $securityConfiguration
             ->addFirewall('user', [
@@ -437,7 +462,14 @@ class ZedSecurityApplicationPluginTest extends Unit
                     static::TARGET_USER_NAME => [static::ROLE_USER, static::USER_ENCODED_PASSWORD],
                 ],
             ] + $additionalFirewallOptions)
-            ->addAccessRules([['^' . static::USER_PAGE_PATH, static::ROLE_USER]]);
+            ->addAccessRules([
+                ['^' . static::USER_PAGE_PATH, static::ROLE_USER],
+                ['^' . static::ADMIN_PAGE_PATH, static::ROLE_ADMIN],
+            ]);
+
+        if ($accessDeniedHandler !== null) {
+            $securityConfiguration->addAccessDeniedHandler('default', fn (): AccessDeniedHandlerInterface => $accessDeniedHandler);
+        }
 
         $this->tester->mockZedSecurityPlugin($securityConfiguration);
         $this->tester->mockSecurityDependencies();
@@ -462,6 +494,10 @@ class ZedSecurityApplicationPluginTest extends Unit
             return $securityLastError($request);
         });
 
+        $this->tester->addRoute('admin', static::ADMIN_PAGE_PATH, function () {
+            return new Response(static::ROLE_ADMIN);
+        });
+
         $this->tester->addRoute('user', static::USER_PAGE_PATH, function (Request $request) use ($container) {
             $token = $container->get(static::SERVICE_SECURITY_TOKEN_STORAGE)->getToken();
             $content = $token ? $token->getUser()->getUserIdentifier() : static::ACCESS_MODE_PUBLIC;
@@ -476,6 +512,20 @@ class ZedSecurityApplicationPluginTest extends Unit
 
             return new Response($content);
         });
+    }
+
+    protected function createAccessDeniedHandler(): AccessDeniedHandlerInterface
+    {
+        return new class (static::ACCESS_DENIED_HANDLER_RESPONSE) implements AccessDeniedHandlerInterface {
+            public function __construct(protected string $content)
+            {
+            }
+
+            public function handle(Request $request, AccessDeniedException $accessDeniedException): Response
+            {
+                return new Response($this->content);
+            }
+        };
     }
 
     protected function loginWithSwitchUser(): AbstractBrowser
